@@ -40,7 +40,7 @@ module.exports = function mount(html, reply, viewport, locale = 'en', bridge = {
       targets: bridge.targets,
       sendMessage(target, message) {assert.ok(target==='plugin'||target==='pkjs'); requests.push(message); return reply(message);}}
   }, browser), {timeout: 2000});
-  return {elements, requests, location, ready: target => ready({target: target || 'plugin'}),
+  return {elements, requests, location, timerCount:()=>timers.size, ready: target => ready({target: target || 'plugin'}),
     timeout() {const callback = [...timers.values()].pop(); assert.ok(callback); timers.clear(); callback();},
     change(id, value) {elements[id].value = value; elements[id].onchange();},
     tick: async () => {for(let i=0;i<20;++i)await Promise.resolve();}, geometry,

@@ -1,4 +1,6 @@
 #include <pebble.h>
+#include <pebble-xoce-ui/system-theme.h>
+static XoceUiSystemTheme s_system_theme;
 #include <pebble-xoce-ui/pebble-xoce-ui.h>
 
 #include "attempt.h"
@@ -9,11 +11,13 @@ static Window *s_window;
 static TextLayer *s_label;
 static TextLayer *s_setup_body[2];
 static ScrollLayer *s_setup_scroll;
+#define OA_SCROLL_CUE_HEIGHT 14
 #ifdef PBL_ROUND
 static Layer *s_scroll_indicators[2];
 #endif
 static char s_setup_text[2][512];
 static Layer *s_header,*s_content;
+static XoceUiHeaderLayout s_setup_header;
 static unsigned s_text_size,s_system_text_size;
 static OaUiPreferences s_ui_preferences;
 static uint8_t s_ui_reply[OA_UI_PREFERENCES_BYTES];
@@ -63,9 +67,19 @@ static void apply_palette(void) {
     if (s_setup_body[i]) text_layer_set_text_color(s_setup_body[i], foreground());
   }
 }
+static bool system_palette(const OaUiPreferences *value) {
+  return xoce_ui_system_theme_dark(s_system_theme,value->appearance==OA_UI_FOLLOW,oa_ui_preferences_dark(value));
+}
+static void system_theme_changed(bool dark) {
+  s_system_theme.dark=dark;
+  const bool selected=system_palette(&s_ui_preferences);
+  if(s_dark==selected)return;
+  s_dark=selected;apply_palette();
+}
 static void load_ui(void) {
   oa_ui_preferences_load(&s_ui_preferences);
-  s_dark=oa_ui_preferences_dark(&s_ui_preferences);s_system_text_size=preferred_content_size();
+  s_system_theme=xoce_ui_system_theme_read();
+  s_dark=system_palette(&s_ui_preferences);s_system_text_size=preferred_content_size();
   s_text_size=xoce_ui_effective_text_size(s_ui_preferences.text_size,s_system_text_size);
   const WatchInfoVersion firmware = watch_info_get_firmware_version();
   s_modern_type = firmware.major > 4 || (firmware.major == 4 && firmware.minor >= 44);
@@ -78,59 +92,82 @@ static XoceUiHeaderLayout setup_header(int width) {
 #endif
 }
 static void draw_header(Layer *layer,GContext *ctx) {
-  const int width = layer_get_bounds(layer).size.w;
-  const XoceUiHeaderLayout layout = setup_header(width);
+  (void)layer;
+  const XoceUiHeaderLayout layout = s_setup_header;
   xoce_ui_native_draw(ctx,app_heading("Activity"),s_text_size,XOCE_UI_TYPE_HEADER,
       s_modern_type,layout.label,foreground(),PBL_IF_ROUND_ELSE(GTextAlignmentCenter,GTextAlignmentLeft),GTextOverflowModeTrailingEllipsis);
   xoce_ui_native_draw(ctx,s_clock_text,s_text_size,XOCE_UI_TYPE_HEADER,
       s_modern_type,layout.clock,foreground(),PBL_IF_ROUND_ELSE(GTextAlignmentCenter,GTextAlignmentRight),GTextOverflowModeWordWrap);
   graphics_context_set_stroke_color(ctx,secondary());
   #ifndef PBL_ROUND
-  graphics_draw_line(ctx,GPoint(0,layout.height-1),GPoint(width,layout.height-1));
+  graphics_draw_line(ctx,GPoint(0,layout.height-1),GPoint(layer_get_bounds(layer).size.w,layout.height-1));
   #endif
 }
-static void refresh_setup_language(void) {
+static GRect setup_scroll_frame(GRect bounds) {
+  const int cue_margin=PBL_IF_ROUND_ELSE(OA_SCROLL_CUE_HEIGHT,0);
+  return GRect(0,s_setup_header.height+cue_margin,bounds.size.w,
+      bounds.size.h-s_setup_header.height-2*cue_margin);
+}
+static void refresh_setup_language(bool force_layout) {
   if (!s_setup_scroll) return;
   const char *source[]={"An activity is an update on Dynamic or Halftone, such as a Timer countdown.","Open settings in the Pebble phone app. Assign Open Activity to Quick Launch to open the app behind the activity on your chosen watchface."};
-  const GRect bounds = layer_get_bounds(s_content ? s_content : window_get_root_layer(s_window));
-  const int header_height = setup_header(bounds.size.w).height;
-  const int viewport = bounds.size.h-header_height;
-  const int width = bounds.size.w-32;
-  int heights[2];
+  bool changed=force_layout;
   for (unsigned i=0;i<2;++i) {
-    snprintf(s_setup_text[i],sizeof(s_setup_text[i]),"%s",app_text(source[i]));
-    const XoceUiTypeRole role=i?XOCE_UI_TYPE_MENU_SUBTITLE:XOCE_UI_TYPE_MENU_TITLE;
-    heights[i]=xoce_ui_native_measure(s_setup_text[i],s_text_size,role,s_modern_type,width-2).h+8;
+    const char *text=app_text(source[i]);
+    if (strncmp(s_setup_text[i],text,sizeof(s_setup_text[i])-1)==0 && !force_layout) continue;
+    snprintf(s_setup_text[i],sizeof(s_setup_text[i]),"%s",text);
     text_layer_set_text(s_setup_body[i],s_setup_text[i]);
+    changed=true;
   }
-  const int text_height=heights[0]+24+heights[1];
-  int y=text_height+32<viewport?(viewport-text_height)/2:16;
-  for (unsigned i=0;i<2;++i) {
-    layer_set_frame(text_layer_get_layer(s_setup_body[i]),GRect(16,y,width,heights[i]));
-    y+=heights[i]+(i?16:24);
-  }
+  if (!changed) return;
+  const GRect bounds = layer_get_bounds(s_content ? s_content : window_get_root_layer(s_window));
+  const int viewport = setup_scroll_frame(bounds).size.h;
 #ifdef PBL_ROUND
-  y=8;
+  int y=4;  // Scroll cues occupy fixed bands outside the moving text.
   for(unsigned i=0;i<2;++i) {
     layer_set_frame(text_layer_get_layer(s_setup_body[i]),GRect(8,y,bounds.size.w-16,2048));
     text_layer_enable_screen_text_flow_and_paging(s_setup_body[i],8);
     const GSize measured=text_layer_get_content_size(s_setup_body[i]);
     layer_set_frame(text_layer_get_layer(s_setup_body[i]),GRect(8,y,bounds.size.w-16,measured.h+8));
-    y+=measured.h+24;
+    y+=measured.h+(i?18:24);
+  }
+#else
+  const int width = bounds.size.w-32;
+  int heights[2];
+  for (unsigned i=0;i<2;++i) {
+    const XoceUiTypeRole role=i?XOCE_UI_TYPE_MENU_SUBTITLE:XOCE_UI_TYPE_MENU_TITLE;
+    heights[i]=xoce_ui_native_measure(s_setup_text[i],s_text_size,role,s_modern_type,width-2).h+8;
+  }
+  const int text_height=heights[0]+24+heights[1];
+  int y=text_height+32<viewport?(viewport-text_height)/2:16;
+  for (unsigned i=0;i<2;++i) {
+    layer_set_frame(text_layer_get_layer(s_setup_body[i]),GRect(16,y,width,heights[i]));
+    y+=heights[i]+(i?28:24);  // Keep the final baseline clear of the native scroll fade.
   }
 #endif
   scroll_layer_set_content_size(s_setup_scroll,(GSize){bounds.size.w,y>viewport?y:viewport});
 }
 static void apply_ui_preferences(const OaUiPreferences *value){
-  s_ui_preferences=*value;s_dark=oa_ui_preferences_dark(value);
+  const bool was_dark=s_dark;
+  const unsigned previous=s_text_size;
+  s_ui_preferences=*value;s_dark=system_palette(value);
   s_text_size=xoce_ui_effective_text_size(value->text_size,s_system_text_size);
-  const GRect bounds=layer_get_bounds(s_content ? s_content : window_get_root_layer(s_window));
-  const int header_height=setup_header(bounds.size.w).height;
-  layer_set_frame(s_header,GRect(0,0,bounds.size.w,header_height));
-  layer_set_frame(scroll_layer_get_layer(s_setup_scroll),GRect(0,header_height,bounds.size.w,bounds.size.h-header_height));
-  for(unsigned i=0;i<2;++i)text_layer_set_font(s_setup_body[i],fonts_get_system_font(
-      xoce_ui_native_font_key(s_text_size,i?XOCE_UI_TYPE_MENU_SUBTITLE:XOCE_UI_TYPE_MENU_TITLE,s_modern_type)));
-  refresh_setup_language();apply_palette();
+  if(s_text_size!=previous){
+    const GRect bounds=layer_get_bounds(s_content ? s_content : window_get_root_layer(s_window));
+    s_setup_header=setup_header(bounds.size.w);
+    const int header_height=s_setup_header.height;
+    layer_set_frame(s_header,GRect(0,0,bounds.size.w,header_height));
+    layer_set_frame(scroll_layer_get_layer(s_setup_scroll),setup_scroll_frame(bounds));
+#ifdef PBL_ROUND
+    if(s_scroll_indicators[0])layer_set_frame(s_scroll_indicators[0],
+        GRect(0,header_height,bounds.size.w,OA_SCROLL_CUE_HEIGHT));
+#endif
+    for(unsigned i=0;i<2;++i)text_layer_set_font(s_setup_body[i],fonts_get_system_font(
+        xoce_ui_native_font_key(s_text_size,i?XOCE_UI_TYPE_MENU_SUBTITLE:XOCE_UI_TYPE_MENU_TITLE,s_modern_type)));
+    refresh_setup_language(true);
+    layer_mark_dirty(s_header);
+  }
+  if(s_dark!=was_dark)apply_palette();
 }
 static void flush_ui_reply(void){
   if(!s_setup_mode||!s_message_opened||s_sending||!s_ui_pending||s_ui_attempts>=3||!connection_service_peek_pebble_app_connection())return;
@@ -145,7 +182,7 @@ static void ui_reply(const OaUiPreferences *value,uint8_t status,uint8_t flags){
   s_ui_attempts=0;s_ui_pending=true;flush_ui_reply();
 }
 static void clock_tick(struct tm *tick_time, TimeUnits units) {
-  refresh_setup_language();
+  refresh_setup_language(false);
   (void)units;
   strftime(s_clock_text, sizeof(s_clock_text), clock_is_24h_style() ? "%H:%M" : "%I:%M", tick_time);
   if (!clock_is_24h_style() && s_clock_text[0] == '0') memmove(s_clock_text, s_clock_text + 1, strlen(s_clock_text));
@@ -337,6 +374,7 @@ static void init(uint32_t started) {
   text_layer_set_background_color(s_label, GColorClear);
   layer_add_child(layer, text_layer_get_layer(s_label));
   window_stack_push(s_window, false);
+  xoce_ui_system_theme_subscribe(s_system_theme,system_theme_changed);
   uint32_t elapsed = oa_attempt_elapsed(&s_attempt, now_ms());
   if (elapsed >= OA_BUDGET_MS) { close_helper(false); return; }
   s_timeout = app_timer_register(OA_BUDGET_MS - elapsed, timeout_handler, NULL);
@@ -366,12 +404,13 @@ static bool init_setup(void) {
   if (!layer) return false;
   if(s_content)layer_add_child(root,layer);
   GRect bounds = layer_get_bounds(layer);
-  const int header_height=setup_header(bounds.size.w).height;
+  s_setup_header=setup_header(bounds.size.w);
+  const int header_height=s_setup_header.height;
   s_header = layer_create(GRect(0,0,bounds.size.w,header_height));
   if (!s_header) return false;
   layer_set_update_proc(s_header,draw_header);
   layer_add_child(layer,s_header);
-  s_setup_scroll=scroll_layer_create(GRect(0,header_height,bounds.size.w,bounds.size.h-header_height));
+  s_setup_scroll=scroll_layer_create(setup_scroll_frame(bounds));
   if (!s_setup_scroll) return false;
   layer_add_child(layer,scroll_layer_get_layer(s_setup_scroll));
   // Native scrolling keeps complete instructions reachable at every OS size.
@@ -380,7 +419,7 @@ static bool init_setup(void) {
 #ifdef PBL_ROUND
   scroll_layer_set_paging(s_setup_scroll,true);
   for(unsigned i=0;i<2;++i) {
-    s_scroll_indicators[i]=layer_create(GRect(0,i?bounds.size.h-14:header_height,bounds.size.w,14));
+    s_scroll_indicators[i]=layer_create(GRect(0,i?bounds.size.h-OA_SCROLL_CUE_HEIGHT:header_height,bounds.size.w,OA_SCROLL_CUE_HEIGHT));
     if(s_scroll_indicators[i])layer_add_child(layer,s_scroll_indicators[i]);
   }
 #endif
@@ -395,6 +434,7 @@ static bool init_setup(void) {
     scroll_layer_add_child(s_setup_scroll,text_layer_get_layer(s_setup_body[i]));
   }
   apply_palette();
+  refresh_setup_language(true);
   time_t now = time(NULL);
   clock_tick(localtime(&now), MINUTE_UNIT);
   tick_timer_service_subscribe(MINUTE_UNIT, clock_tick);
@@ -407,11 +447,13 @@ static bool init_setup(void) {
   if (app_message_open(192, 192) == APP_MSG_OK) s_message_opened = true;
   // Leave Back to the normal window-stack handler. There is no attempt to cancel.
   window_stack_push(s_window, false);
+  xoce_ui_system_theme_subscribe(s_system_theme,system_theme_changed);
   ui_reply(&s_ui_preferences,OA_UI_APPLIED,OA_UI_HELLO);
   return true;
 }
 
 static void deinit(void) {
+  xoce_ui_system_theme_unsubscribe(s_system_theme);
   if (s_timeout) app_timer_cancel(s_timeout);
   oa_attempt_close(&s_attempt);
   connection_service_unsubscribe();

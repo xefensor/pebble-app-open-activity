@@ -31,7 +31,7 @@ function rig(options = {}) {
       subscription = request;
       if (options.synchronousData) request.onData(options.synchronousData);
       if (options.sourceThrows) throw new Error('source');
-      return {unsubscribe() {unsubscribed++;}};
+      return {unsubscribe() {unsubscribed++; if (options.onUnsubscribe) options.onUnsubscribe();}};
     },
     invokeAction(request) {
       invocations.push(request);
@@ -81,10 +81,11 @@ test('one startup request, exact source, no dispatch before native confirmation'
   assert.equal(app.subscription.category, 'navigation');
   assert.equal(app.subscription.item, 'presented_activities');
   app.data();
-  assert.equal(app.unsubscribed, 1);
+  assert.equal(app.unsubscribed, 0);
   assert.equal(app.invocations.length, 0);
   assert.equal(protocol.get(app.prepare(), 'OA_DESTINATION'), TIMER);
   app.confirm(); app.confirm();
+  assert.equal(app.unsubscribed, 1);
   assert.equal(app.invocations.length, 1);
   assert.deepEqual(app.invocations[0].args, {uuid: TIMER});
   assert.equal(app.invocations[0].plugin, '00000000-0000-0000-0001-000000000007');
@@ -233,7 +234,7 @@ test('candidate can expire between source result and final confirmation', () => 
   assert.equal(app.launcher.state(), 'closed');
 });
 test('a late/invalid native elapsed confirmation never dispatches', () => {
-  for (const elapsed of [4000, -1, 1.5, '100']) {
+  for (const elapsed of [4000, -1, 1, 1.5, '100']) {
     const app = rig(); app.hello(); app.data();
     app.confirm({[protocol.keys.OA_ELAPSED_MS]: elapsed});
     assert.equal(app.invocations.length, 0);
@@ -251,18 +252,66 @@ test('wrong provider, invalid source or SDK failure closes', () => {
   const throwing = rig({sourceThrows: true}); throwing.hello();
   assert.equal(throwing.launcher.state(), 'closed');
 });
-test('synchronous source callback releases subscription and unsubscribes only once', () => {
+test('synchronous source callback retains exactly one subscription until confirmation', () => {
   const app = rig({synchronousData: source()}); app.hello();
   assert.equal(app.launcher.state(), 'preparing');
+  assert.equal(app.unsubscribed, 0);
+  app.data();
+  assert.equal(app.messages.filter(x => protocol.get(x, 'OA_OPERATION') === op.PREPARE).length, 1);
+  app.confirm(); app.confirm();
   assert.equal(app.unsubscribed, 1);
-  app.data(); assert.equal(app.messages.filter(x => protocol.get(x, 'OA_OPERATION') === op.PREPARE).length, 1);
+  assert.equal(app.invocations.length, 1);
+  const empty = rig({synchronousData: source({primary: null})}); empty.hello();
+  assert.equal(empty.launcher.state(), 'closed');
+  assert.equal(empty.unsubscribed, 1);
 });
-test('duplicates and late provider updates cannot retarget a resolved attempt', () => {
+test('pending confirmation is invalidated on a visible swap, suppression or provider loss', () => {
+  for (const [button, update] of [[3, source({primary: {watchAppUuid: MUSIC}, secondary: {watchAppUuid: TIMER}})],
+    [1, source({secondary: null})], [1, {...source(), instances: []}], [1, null]]) {
+    const app = rig(); app.hello(button); app.data();
+    if (update) app.data(update);
+    else app.error();
+    assert.equal(app.launcher.state(), 'closed');
+    assert.equal(app.unsubscribed, 1);
+    app.confirm();
+    assert.equal(app.invocations.length, 0);
+  }
+  // Another role changing does not make the assigned app disappear.
   const app = rig(); app.hello(); app.data();
-  app.data(source({primary: {watchAppUuid: MUSIC}}));
-  app.confirm();
+  app.data(source({presentationSequence: 8, secondary: null}));
+  app.confirm(); app.data(source({primary: null})); app.confirm();
   assert.equal(app.invocations.length, 1);
   assert.equal(app.invocations[0].args.uuid, TIMER);
+});
+test('an unchanged visible destination can shorten but cannot renew the prepared lease', () => {
+  for (const [initial, updated] of [[50, 100], [100, 50]]) {
+    const app = rig(); app.hello(); app.data(source({expiresAtMs: NOW + initial}));
+    app.data(source({presentationSequence: 8, expiresAtMs: NOW + updated}));
+    app.advance(50); app.confirm();
+    assert.equal(app.launcher.state(), 'closed');
+    assert.equal(app.invocations.length, 0);
+  }
+});
+test('SDK cleanup cannot dispatch after a cancellation or a lost deadline', () => {
+  for (const reason of ['source lease', 'attempt deadline', 'native cancel']) {
+    const options = {};
+    const app = rig(options);
+    options.onUnsubscribe = () => {
+      if (reason === 'native cancel') app.launcher.message(protocol.message(op.CANCEL, {OA_SESSION: 42}));
+      else app.advance(reason === 'source lease' ? 50 : 3990, false);
+    };
+    app.hello(); app.data(source(reason === 'source lease' ? {expiresAtMs: NOW + 50} : {}));
+    app.confirm();
+    assert.equal(app.launcher.state(), 'closed', reason);
+    assert.equal(app.unsubscribed, 1, reason);
+    assert.equal(app.invocations.length, 0, reason);
+  }
+});
+test('the system action timeout cannot outlive the prepared source lease', () => {
+  const app = rig(); app.hello(); app.data(source({expiresAtMs: NOW + 50}));
+  app.advance(10);
+  app.confirm();
+  assert.equal(app.invocations[0].timeoutMs, 40);
 });
 test('invocation failure closes, success never issues return navigation', async () => {
   for (const result of [{ok: false, code: 'PERMISSION_DENIED'}, undefined, null]) {

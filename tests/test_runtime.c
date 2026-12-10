@@ -1,8 +1,12 @@
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <pebble.h>
 
-const char *app_text(const char *text) { return text; }
+static bool localized_fixture;
+const char *app_text(const char *text) {
+  return localized_fixture && !strncmp(text,"An activity",11) ? "Updated setup instructions." : text;
+}
 const char *app_heading(const char *text) { return text; }
 
 #define main helper_app_main
@@ -31,7 +35,7 @@ static uint32_t font_load_delay;
 static unsigned preferred_size;
 static WatchInfoVersion firmware;
 static ScrollLayer scroll;
-static int scroll_creates,scroll_destroys,scroll_clicks;
+static int scroll_creates,scroll_destroys,scroll_clicks,scroll_layouts,text_measures;
 static bool fail_scroll;
 static bool theme_write_fails;
 static GColor window_background;
@@ -95,7 +99,7 @@ void layer_set_frame(Layer *value,GRect frame) {
   assert(frame.origin.x==16&&frame.size.w==168&&frame.size.h>0&&frame.origin.y>=0);
 }
 GSize graphics_text_layout_get_content_size(const char *text,GFont font,GRect bounds,GTextOverflowMode overflow,GTextAlignment alignment) {
-  (void)overflow;(void)alignment;
+  (void)overflow;(void)alignment;text_measures++;
   const int point=strstr((const char *)font,"28")?28:strstr((const char *)font,"24")?24:18;
   const int width=(int)strlen(text)*(point/2),lines=(width+bounds.size.w-1)/bounds.size.w;
   return (GSize){width<bounds.size.w?width:bounds.size.w,lines*point};
@@ -163,7 +167,7 @@ void scroll_layer_destroy(ScrollLayer *value) {assert(value==&scroll);scroll_des
 Layer *scroll_layer_get_layer(const ScrollLayer *value) {assert(value==&scroll);return &scroll_root;}
 void scroll_layer_add_child(ScrollLayer *value,Layer *child) {assert(value==&scroll&&child>=text_layers&&child<text_layers+6);}
 void scroll_layer_set_click_config_onto_window(ScrollLayer *value,Window *parent) {assert(value==&scroll&&parent==&window);scroll_clicks++;}
-void scroll_layer_set_content_size(ScrollLayer *value,GSize size) {assert(value==&scroll&&size.w==200&&size.h>=scroll.frame.size.h);scroll.content=size;}
+void scroll_layer_set_content_size(ScrollLayer *value,GSize size) {assert(value==&scroll&&size.w==200&&size.h>=scroll.frame.size.h);scroll.content=size;scroll_layouts++;}
 
 static void reset(void) {
   reason=APP_LAUNCH_QUICK_LAUNCH;gesture=APP_QUICK_LAUNCH_ACTION_HOLD;
@@ -237,6 +241,16 @@ static void no_setup_work(void) {
   assert(s_attempt.phase==OA_CLOSED&&s_attempt.session==0&&s_attempt.started_ms==0&&s_attempt.ticket==0&&!s_attempt.destination[0]);
 }
 static void setup_script(void) {
+  const int initial_layouts=scroll_layouts;
+  struct tm next={.tm_hour=17,.tm_min=9};
+  for (unsigned i=0;i<60;++i) clock_tick(&next,MINUTE_UNIT);
+  assert(scroll_layouts==initial_layouts);
+  localized_fixture=true;
+  clock_tick(&next,MINUTE_UNIT);
+  assert(scroll_layouts==initial_layouts+1&&!strcmp(s_setup_text[0],"Updated setup instructions."));
+  localized_fixture=false;
+  clock_tick(&next,MINUTE_UNIT);
+  assert(scroll_layouts==initial_layouts+2);
   assert(s_setup_mode&&pushed==1&&click_providers==0&&back_click);
   assert(status_creates==0&&text_creates==2&&clock_subscribes==1&&message_opens==1&&message_handlers==3);
   assert(scroll_creates==1&&scroll_clicks==1&&scroll.content.h>=scroll.frame.size.h);
@@ -244,7 +258,11 @@ static void setup_script(void) {
   assert(!strcmp(label_text[0],"An activity is an update on Dynamic or Halftone, such as a Timer countdown."));
   assert(!strcmp(label_text[1],"Open settings in the Pebble phone app. Assign Open Activity to Quick Launch to open the app behind the activity on your chosen watchface."));
   assert(s_text_size==preferred_size-1);
-  GContext ctx;header_update(&header_layer,&ctx);header_draws++;
+  GContext ctx;
+  const int measures = text_measures;
+  header_update(&header_layer,&ctx);header_draws++;
+  assert(text_measures==measures);
+
   assert(header_strings==2);
   no_setup_work();
   clock_ms+=10000;assert(popped==0); // No four-second attempt budget in setup.
@@ -278,7 +296,13 @@ static void preferences_script(void){
  DictionaryIterator message={0};dict_write_data(&message,OA_KEY_UI_PREFERENCES,bytes,sizeof(bytes));inbox_received(&message,NULL);
  assert(s_text_size==2&&s_dark&&ui_writes==1&&ui_exists);
  outbox_sent(NULL,NULL);assert(!memcmp(dict_find(&outgoing,OA_KEY_UI_PREFERENCES_RESULT)->value->data,bytes,sizeof(bytes)));
- load_ui();assert(s_ui_preferences.revision==77&&s_ui_preferences.appearance==0&&s_text_size==2&&s_dark);
+ const int layouts=scroll_layouts, measures=text_measures;
+ chosen.revision=78; chosen.appearance=1; chosen.last_explicit=1;
+ oa_ui_preferences_encode(&chosen,0,0,bytes);
+ DictionaryIterator next={0};
+ dict_write_data(&next,OA_KEY_UI_PREFERENCES,bytes,sizeof(bytes));inbox_received(&next,NULL);
+ assert(scroll_layouts==layouts&&text_measures==measures&&!s_dark&&ui_writes==2);
+ load_ui();assert(s_ui_preferences.revision==78&&s_text_size==2&&!s_dark);
  no_setup_work();
 }
 int main(void) {

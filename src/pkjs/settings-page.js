@@ -57,19 +57,22 @@ function behavior(initial) {
   function appearanceValue() { return appearanceSupported ? normalizeAppearance({version:1,theme:theme.value==='follow'?lastExplicit:theme.value}) : undefined; }
   function stopPreferencePoll(){if(preferencePoll!==null)clearTimeout(preferencePoll);preferencePoll=null;}
   function cancelPreferencePoll(){stopPreferencePoll();++preferenceGeneration;preferenceBusy=false;}
-  function statusText(node,text){if(node.textContent!==text)node.textContent=text;}
+  function statusText(node,text){if(node.textContent===text)return false;node.textContent=text;return true;}
   function showPreferenceDelivery(){
     stopPreferencePoll();if(!preferencesSupported)return;
+    var visibilityChanged=delivery.hidden;
     delivery.hidden=false;
-    statusText(delivery,tr(preferenceUncommitted||JSON.stringify(preferenceValue())!==savedPreferences?'Unsaved changes.':preferenceDelivery&&preferenceDelivery.applied?'Applied on watch':preferenceDelivery&&preferenceDelivery.error?'Saved on phone · Watch could not confirm saving':'Saved on phone · Pending on watch'));
-    deliveryRetry.hidden=legacy||dirty()||!!(preferenceDelivery&&preferenceDelivery.applied);
+    var statusChanged=statusText(delivery,tr(preferenceUncommitted||JSON.stringify(preferenceValue())!==savedPreferences?'Unsaved changes.':preferenceDelivery&&preferenceDelivery.applied?'Applied on watch':preferenceDelivery&&preferenceDelivery.error?'Saved on phone · Watch could not confirm saving':'Saved on phone · Pending on watch'));
+    var hideRetry=legacy||dirty()||!!(preferenceDelivery&&preferenceDelivery.applied);
+    var retryChanged=deliveryRetry.hidden!==hideRetry;
+    if(retryChanged)deliveryRetry.hidden=hideRetry;
     deliveryRetry.disabled=preferenceBusy||phase!=='ready';
-    if(!legacy&&loaded&&phase==='ready'&&!dirty())preferencePoll=setTimeout(function(){preferencePoll=null;pollPreferences(false);},preferenceDelivery&&preferenceDelivery.applied?5000:2000);
-    layoutActions();
+    if(!legacy&&loaded&&phase==='ready'&&!dirty()&&!(preferenceDelivery&&preferenceDelivery.applied))preferencePoll=setTimeout(function(){preferencePoll=null;pollPreferences(false);},2000);
+    if(visibilityChanged||statusChanged||retryChanged)layoutActions();
   }
   function pollPreferences(force){
     if(!preferencesSupported||!loaded||phase!=='ready'||dirty()||preferenceBusy)return;
-    var current=++preferenceGeneration;preferenceBusy=true;controls();
+    var current=++preferenceGeneration;preferenceBusy=true;deliveryRetry.disabled=true;
     function active(){return current===preferenceGeneration&&loaded&&phase==='ready'&&!dirty();}
     function failed(){if(!active())return;preferenceBusy=false;showPreferenceDelivery();}
     settingsTarget(function(target){
@@ -135,11 +138,15 @@ function behavior(initial) {
     });
     var chosen = fields.filter(function(field) { return field.value && field.value !== 'none'; });
     assignment.hidden = !!duplicate;
-    assignment.textContent = tr(!loaded ? 'Choose shortcuts, then assign Open Activity to them in Pebble’s Quick Launch settings.' :
+    // Do not invite OS-level assignment for draft, projected legacy or
+    // unverified settings; those slots may not point to this helper yet.
+    var confirmed = loaded && phase==='ready' && !repairing && !migrating && !uncertain && JSON.stringify(value())===saved;
+    statusText(assignment, tr(!loaded ? 'Choose shortcuts, then assign Open Activity to them in Pebble’s Quick Launch settings.' :
       duplicate ? 'Use a different shortcut for each activity before setting up Quick Launch.' :
+      !confirmed ? 'Save shortcuts before assigning Open Activity in Quick Launch.' :
       !chosen.length ? 'No activity shortcut is enabled. Choose a shortcut above to open an activity.' :
-      'In Pebble’s Quick Launch settings, assign Open Activity to {shortcuts}.').replace('{shortcuts}', chosen.map(selectedLabel).join(tr(' and ')));
-    document.getElementById('watch-theme-help').textContent = tr(preferencesSupported?'Follow Pebble appearance is unavailable on this build. It uses your last Light or Dark choice.':appearanceSupported ? 'Watch colours are independent of this phone page.' : 'Update Open Activity to change watch appearance.');
+      'In Pebble’s Quick Launch settings, assign Open Activity to {shortcuts}.').replace('{shortcuts}', chosen.map(selectedLabel).join(tr(' and '))));
+    document.getElementById('watch-theme-help').textContent = tr(preferencesSupported?'Matches the watch theme on supported firmware. Older firmware uses your last Light or Dark choice.':appearanceSupported ? 'Watch colours are independent of this phone page.' : 'Update Open Activity to change watch appearance.');
   }
   function controls() {
     var editing = loaded && phase !== 'saving';
@@ -147,10 +154,8 @@ function behavior(initial) {
     watchface.disabled = !editing;
     theme.disabled = !editing || !appearanceSupported;size.disabled=!editing||!preferencesSupported;
     for(var i=0;i<theme.options.length;++i)if(theme.options[i].value==='follow'){
-      // Retain a previously saved Follow value without offering a new choice
-      // that the baseline system appearance API cannot apply.
-      theme.options[i].disabled=true;theme.options[i].hidden=theme.value!=='follow';
-      theme.options[i].textContent=tr('Follow Pebble')+' — '+tr(lastExplicit==='dark'?'Dark':'Light');
+      theme.options[i].disabled=!preferencesSupported;theme.options[i].hidden=!preferencesSupported;
+      theme.options[i].textContent=tr('Follow Pebble');
     }
     deliveryRetry.hidden=!preferencesSupported||legacy||dirty()||!!(preferenceDelivery&&preferenceDelivery.applied);deliveryRetry.disabled=preferenceBusy||phase!=='ready';
     save.disabled = !editing || !dirty() || !value() || appearanceSupported && !appearanceValue();
@@ -318,7 +323,7 @@ function render(initial) {
     '<form id="settings"><section class="card" aria-labelledby="watchface-heading"><h2 id="watchface-heading" data-i18n="Watchface">Watchface</h2><label class="sr-only" for="watchface" data-i18n="Watchface">Watchface</label><select id="watchface" disabled aria-describedby="watchface-help"><option value="" disabled hidden selected data-i18n="Loading saved choice…">Loading saved choice…</option><option value="dynamic">Dynamic</option><option value="halftone">Halftone</option></select><p id="watchface-help" class="hint" data-i18n="Open activities shown by this watchface. Change this choice when you switch watchfaces.">Open activities shown by this watchface. Change this choice when you switch watchfaces.</p></section>',
     '<section class="card" aria-labelledby="shortcuts-heading"><h2 id="shortcuts-heading" data-i18n="Activity shortcuts">Activity shortcuts</h2>',
     picker('primary', 'Primary activity'), picker('secondary', 'Secondary activity'),
-    '<p id="shortcut-error" class="inline-error" hidden></p><p id="assignment-help" class="intro" style="margin-top:20px"></p></section>',
+    '<p id="shortcut-error" class="inline-error" hidden></p><p id="assignment-help" aria-live="polite" aria-atomic="true" class="intro" style="margin-top:20px"></p></section>',
     '<section class="card" aria-labelledby="appearance-heading"><h2 id="appearance-heading" data-i18n="Watch appearance">Watch appearance</h2><label for="text-size" data-i18n="Text size">Text size</label><select id="text-size" disabled aria-describedby="text-size-help watch-delivery"><option value="" disabled hidden selected data-i18n="Loading saved choice…">Loading saved choice…</option><option value="follow" data-i18n="Follow Pebble">Follow Pebble</option><option value="small" data-i18n="Small">Small</option><option value="medium" data-i18n="Medium">Medium</option><option value="large" data-i18n="Large">Large</option></select><p id="text-size-help" class="hint" data-i18n="Follow Pebble uses your watch’s text size.">Follow Pebble uses your watch’s text size.</p><label for="watch-theme" data-i18n="Watch appearance">Watch appearance</label><select id="watch-theme" disabled aria-describedby="watch-theme-help watch-delivery"><option value="" disabled hidden selected data-i18n="Loading saved choice…">Loading saved choice…</option><option value="follow" disabled hidden data-i18n="Follow Pebble">Follow Pebble</option><option value="light" data-i18n="Light">Light</option><option value="dark" data-i18n="Dark">Dark</option></select><p id="watch-theme-help" class="hint"></p><p class="hint" data-i18n="Launch Open Activity from your watch’s app list to apply display settings.">Launch Open Activity from your watch’s app list to apply display settings.</p><p id="watch-delivery" class="hint" role="status" aria-live="polite" aria-atomic="true" data-i18n="Watch appearance will update when Open Activity next opens." hidden>Watch appearance will update when Open Activity next opens.</p><button id="delivery-retry" type="button" data-i18n="Retry watch delivery" hidden>Retry watch delivery</button></section>',
     '</form><details class="card help"><summary data-i18n="Setup & help">Setup &amp; help</summary><ol><li data-i18n="Install the current build of your selected watchface.">Install the current build of your selected watchface.</li><li data-i18n="Allow Open Activity to launch apps in the Pebble phone app.">Allow Open Activity to launch apps in the Pebble phone app.</li><li data-i18n="In Pebble’s Quick Launch settings, assign this same Open Activity app to each shortcut you want to use.">In Pebble’s Quick Launch settings, assign this same Open Activity app to each shortcut you want to use.</li></ol>',
     '<p data-i18n="Use one connected watch. This opens the selected watchface’s recent activity. It does not switch sources automatically.">Use one connected watch. This opens the selected watchface’s recent activity. It does not switch sources automatically.</p>',

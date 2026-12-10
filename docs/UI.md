@@ -2,7 +2,7 @@
 
 The current published release is **1.0.2**. [Install it](../README.md#download) or read [release readiness](RELEASE-READINESS.md) for version-bound evidence. Earlier downloads and frozen evidence retain their original versions and interfaces.
 
-The phone has a Dynamic/Halftone watchface selector, Primary and Secondary shortcut pickers, and separate appearance; missing watchface settings retain Dynamic; duplicate nonempty shortcuts are rejected visibly. Preserve version1 bytes/routing until explicit version2 Save.
+The phone has a Dynamic/Halftone watchface selector, Primary and Secondary shortcut pickers, and separate appearance; missing watchface settings retain Dynamic; duplicate nonempty shortcuts are rejected visibly. Preserve version1 bytes/routing until explicit version2 Save. The phone names buttons in Quick Launch instructions only once their settings are confirmed. A draft, migration, repair, or uncertain save prompts the user to confirm the settings first.
 
 The published release uses PebbleOS system fonts through the independently
 pinned UI library's native type profiles. `preferred_content_size()` is read at
@@ -18,7 +18,10 @@ the label yields to the complete clock. The launcher name stays **Open Activity*
 The two complete instruction paragraphs use MenuTitle and MenuSubtitle. Their
 measured wrapped heights determine leading and available space below the header.
 A standard ScrollLayer owns Up/Down scrolling when longer text exceeds that space;
-normal Back exits. There is no action rail or setup action on Select. Touch
+normal Back exits. Keep breathing room after the last line so it clears the native
+scroll cue. On Round 2, the upper cue follows the active header height when text
+size changes during setup. Clock redraws reuse measured header geometry; colour
+changes alone repaint without moving the text or scroll position. There is no action rail or setup action on Select. Touch
 navigation is not enabled by this release.
 
 The opening state uses the native MenuTitle role with a measured, centered text

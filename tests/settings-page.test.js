@@ -28,6 +28,32 @@ test('page offers a watchface, two activity shortcuts and separate appearance', 
   assert.equal(ui.requests.filter(message => message.type === 'saveSettings').length, 0);
 });
 
+test('Quick Launch instructions only name confirmed shortcuts', async () => {
+  let stored=pair(), write, fail=true;
+  const ui=mount(page.config(), message => {
+    if(message.type==='getSettings')return Promise.resolve({ok:true,settings:stored});
+    return new Promise(resolve=>{write=()=>{if(!fail)stored=message.settings;
+      resolve(fail?{ok:false}:{ok:true,settings:stored});};});
+  });
+  const guide=ui.elements['assignment-help'];
+  const pending='Save shortcuts before assigning Open Activity in Quick Launch.';
+  ui.ready();await ui.tick();
+  assert.match(guide.textContent,/Hold Down and Hold Up/);
+  ui.change('primary','tap-down');
+  assert.equal(guide.textContent,pending);
+  ui.elements.save.onclick();await ui.tick();
+  assert.equal(guide.textContent,pending);
+  write();await ui.tick();
+  assert.equal(guide.textContent,pending);
+  ui.elements.discard.onclick();await ui.tick();
+  assert.match(guide.textContent,/Hold Down and Hold Up/);
+  fail=false;
+  ui.change('primary','tap-down');
+  ui.elements.save.onclick();await ui.tick();
+  assert.equal(guide.textContent,pending);
+  write();await ui.tick();
+  assert.match(guide.textContent,/Tap Down and Hold Up/);
+});
 test('each shortcut can be chosen for either activity and survives Save and a cold reopen', async () => {
   for (const shortcut of ['hold-up', 'hold-select', 'hold-down', 'hold-back', 'tap-up', 'tap-down', 'combo-back-up', 'combo-up-down']) {
     for (const role of ['primary', 'secondary']) {
@@ -95,16 +121,22 @@ test('a duplicate shortcut blocks Save without clearing either choice; None can 
   ui.change('primary', 'none'); ui.change('secondary', 'none'); assert.equal(ui.elements.save.disabled, false);
 });
 
-test('setup guidance names only the selected shortcuts and explains the disabled state', async () => {
-  const ui = mount(page.config(), () => Promise.resolve(loaded())); ui.ready(); await ui.tick();
-  assert.equal(ui.elements['assignment-help'].textContent,
-    'In Pebble’s Quick Launch settings, assign Open Activity to Hold Down and Hold Up.');
-  ui.change('primary', 'combo-back-up'); ui.change('secondary', 'tap-down');
-  assert.match(ui.elements['assignment-help'].textContent, /Hold Back \+ Up and Tap Down/);
-  ui.change('primary', 'none');
-  assert.match(ui.elements['assignment-help'].textContent, /to Tap Down\.$/);
-  ui.change('secondary', 'none');
-  assert.match(ui.elements['assignment-help'].textContent, /No activity shortcut is enabled/);
+test('setup guidance names only the saved shortcuts and explains the disabled state', async () => {
+  let stored=pair();
+  const ui=mount(page.config(),message=>{
+    if(message.type==='saveSettings')stored=message.settings;
+    return Promise.resolve({ok:true,settings:stored});
+  });
+  const guide=ui.elements['assignment-help'];
+  const confirm=async()=>{ui.elements.save.onclick();await ui.tick();};
+  ui.ready();await ui.tick();
+  assert.match(guide.textContent,/Hold Down and Hold Up/);
+  ui.change('primary','combo-back-up');ui.change('secondary','tap-down');
+  await confirm();assert.match(guide.textContent,/Hold Back \+ Up and Tap Down/);
+  ui.change('primary','none');
+  await confirm();assert.match(guide.textContent,/to Tap Down\.$/);
+  ui.change('secondary','none');
+  await confirm();assert.match(guide.textContent,/No activity shortcut is enabled/);
 });
 
 test('old mappings are projected without writes and converted only by explicit Save', async () => {
@@ -117,6 +149,7 @@ test('old mappings are projected without writes and converted only by explicit S
   assert.equal(JSON.stringify(stored), original);
   assert.equal(ui.elements.primary.value, 'hold-down'); assert.equal(ui.elements.secondary.value, 'hold-up');
   assert.equal(ui.elements.save.disabled, false); assert.equal(ui.elements.status.textContent, 'Save to use these two shortcuts.');
+  assert.match(ui.elements['assignment-help'].textContent,/^Save shortcuts before assigning/);
   ui.elements.save.onclick(); await ui.tick();
   assert.deepEqual(stored, pair()); assert.equal(ui.elements.save.disabled, true);
 });
@@ -226,12 +259,15 @@ test('delivery polling recovers from an unsuccessful response and announces only
   });
   ui.ready(); await ui.tick();
   const delivery = ui.elements['watch-delivery'], initialWrites = delivery.textWrites;
+  const assignment=ui.elements['assignment-help'];
+  const hintWrites=assignment.textWrites;
   ui.timeout(); await ui.tick(); assert.equal(delivery.textWrites, initialWrites);
+  assert.equal(assignment.textWrites,hintWrites,'delivery-only poll does not touch the shortcut guidance');
   fail = true; ui.timeout(); await ui.tick();
   assert.equal(delivery.textWrites, initialWrites); assert.equal(ui.elements['delivery-retry'].disabled, false);
   fail = false; applied = true; ui.timeout(); await ui.tick();
   assert.equal(delivery.textContent, 'Applied on watch'); assert.equal(delivery.textWrites, initialWrites + 1);
-  ui.timeout(); await ui.tick(); assert.equal(delivery.textWrites, initialWrites + 1);
+  assert.equal(ui.timerCount(), 0); assert.equal(delivery.textWrites, initialWrites + 1);
   ui.change('primary', 'tap-down');
   const writes = ui.elements.status.textWrites;
   ui.change('secondary', 'tap-up'); assert.equal(ui.elements.status.textWrites, writes);
@@ -288,12 +324,13 @@ for(const locale of require('../src/common/translations.json').languages)test('d
  const ui=mount(page.config(),reply,undefined,locale);ui.ready();await ui.tick();
  const follow=ui.elements['watch-theme'].options.find(option=>option.value==='follow');
  const words=require('../src/common/translations.json').words[locale];
- assert.equal(follow.disabled,true);assert.equal(follow.hidden,false);assert.equal(follow.textContent,words['Follow Pebble']+' — '+words.Dark);
+ assert.equal(follow.disabled,false);assert.equal(follow.hidden,false);assert.equal(follow.textContent,words['Follow Pebble']);
  assert.notEqual(ui.elements['text-size'].options.find(option=>option.value==='follow').disabled,true);
  ui.change('text-size','large');ui.elements.save.onclick();await ui.tick();
  assert.deepEqual(JSON.parse(JSON.stringify(display)),{version:2,textSize:'large',appearance:'follow',lastExplicit:'dark'});assert.deepEqual(JSON.parse(JSON.stringify(stored)),pair());
  assert.equal(ui.elements['watch-delivery'].textContent,words['Saved on phone · Pending on watch']);
  applied=true;ui.timeout();await ui.tick();assert.equal(ui.elements['watch-delivery'].textContent,words['Applied on watch']);
- ui.change('text-size','small');ui.change('watch-theme','light');assert.equal(follow.disabled,true);assert.equal(follow.hidden,true);
+ assert.equal(ui.timerCount(),0,'a confirmed revision needs no recurring bridge timer');
+ ui.change('text-size','small');ui.change('watch-theme','light');assert.equal(follow.disabled,false);assert.equal(follow.hidden,false);
  ui.elements.discard.onclick();assert.equal(ui.elements['text-size'].value,'large');assert.equal(ui.elements['watch-theme'].value,'follow');assert.equal(follow.hidden,false);
 });

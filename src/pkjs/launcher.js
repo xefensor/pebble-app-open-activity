@@ -30,10 +30,11 @@ module.exports = function (options) {
   function stopSource(current) {
     if (!current) return;
     current.sourceDone = true;
-    if (current.source && typeof current.source.unsubscribe === 'function') {
-      try { current.source.unsubscribe(); } catch (error) {}
+    var source = current.source;
+    current.source = null; // Detach first: SDK cleanup may call back into close().
+    if (source && typeof source.unsubscribe === 'function') {
+      try { source.unsubscribe(); } catch (error) {}
     }
-    current.source = null;
   }
   function close(notify) {
     if (phase === 'closed') return;
@@ -44,9 +45,15 @@ module.exports = function (options) {
   }
   function current(value) { return attempt === value && phase !== 'closed' && now() < value.deadline; }
   function sourceData(value, envelope) {
-    if (!current(value) || phase !== 'resolving') return;
+    if (!current(value) || (phase !== 'resolving' && phase !== 'preparing')) return;
     var destination = navigation.resolve(envelope, value.role, now(), value.watchfaceUuid);
-    stopSource(value);
+    if (phase === 'preparing') {
+      // The pending native confirmation authorizes this exact target only.
+      // An observed withdrawal or role swap cancels it, never retargets it.
+      if (!destination || destination.watchAppUuid !== value.destination.watchAppUuid) close(true);
+      else value.destination.expiresAtMs = Math.min(value.destination.expiresAtMs, destination.expiresAtMs);
+      return;
+    }
     if (!destination) { close(true); return; }
     value.destination = destination;
     phase = 'preparing';
@@ -74,7 +81,7 @@ module.exports = function (options) {
     var requestTicket = ticket();
     if (!uint32(requestTicket)) { attempt = {session: session, timer: null}; close(true); return; }
     attempt = {
-      session: session, ticket: requestTicket, role: role,
+      session: session, ticket: requestTicket, role: role, elapsed: elapsed,
       watchfaceUuid: saved.watchface === 'halftone' ? navigation.halftoneUuid : navigation.dynamicUuid,
       deadline: now() + protocol.budgetMs - elapsed,
       destination: null, source: null, sourceDone: false, timer: null
@@ -90,7 +97,7 @@ module.exports = function (options) {
         plugin: value.watchfaceUuid,
         category: 'navigation', item: 'presented_activities', properties: ['hint'],
         onData: function (envelope) { sourceData(value, envelope); },
-        onError: function () { if (current(value) && phase === 'resolving') close(true); }
+        onError: function () { if (current(value) && (phase === 'resolving' || phase === 'preparing')) close(true); }
       });
       if (value.sourceDone || phase === 'closed') {
         if (source && typeof source.unsubscribe === 'function') source.unsubscribe();
@@ -105,15 +112,21 @@ module.exports = function (options) {
         protocol.get(message, 'OA_TICKET') !== value.ticket ||
         protocol.get(message, 'OA_ROLE') !== protocol.role[value.role] ||
         protocol.get(message, 'OA_DESTINATION') !== value.destination.watchAppUuid) return;
-    if (typeof elapsed !== 'number' || Math.floor(elapsed) !== elapsed || elapsed < 0 ||
+    if (typeof elapsed !== 'number' || Math.floor(elapsed) !== elapsed || elapsed < value.elapsed ||
         elapsed >= protocol.budgetMs || now() >= value.destination.expiresAtMs) { close(true); return; }
-    // State changes before invocation: duplicate confirmations can never dispatch twice.
+    // Block duplicate confirmations during cleanup, but honor a cancellation
+    // or lost lease before handing an irreversible action to the system.
+    phase = 'committing';
+    stopSource(value);
+    var instant = now();
+    var timeout = Math.min(value.deadline - instant, value.destination.expiresAtMs - instant, protocol.budgetMs - elapsed);
+    if (phase !== 'committing' || timeout <= 0) { close(true); return; }
     phase = 'dispatched';
     var pending;
     try {
       pending = pebble.invokeAction({
         plugin: WATCH_STATE, action: 'launch_app', args: {uuid: value.destination.watchAppUuid},
-        timeoutMs: Math.max(1, Math.min(value.deadline - now(), protocol.budgetMs - elapsed))
+        timeoutMs: timeout
       });
     } catch (error) { close(true); return; }
     Promise.resolve(pending).then(function (result) {

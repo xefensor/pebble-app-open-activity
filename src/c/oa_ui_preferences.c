@@ -44,6 +44,7 @@ bool oa_ui_preferences_dark(const OaUiPreferences *value) {
 }
 bool oa_ui_preferences_load(OaUiPreferences *value) {
   *value=oa_ui_preferences_defaults((persist_exists(1)&&persist_read_int(1)==1));
+  if(!persist_exists(1))value->appearance=OA_UI_FOLLOW;
   if(!persist_exists(UI_PREFERENCES_KEY))return true;
   uint8_t bytes[OA_UI_PREFERENCES_BYTES],status,flags;
   OaUiPreferences stored;

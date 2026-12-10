@@ -11,6 +11,16 @@ Preserve UUID, gesture/button wire identity and all eight supported shortcut ide
 
 The phone has a Dynamic/Halftone watchface selector, Primary and Secondary shortcut pickers, and separate appearance; missing watchface settings retain Dynamic; duplicate nonempty shortcuts are rejected visibly. Preserve version1 bytes/routing until explicit version2 Save. Setup and opening use PebbleOS native type profiles at the launch-time OS text size. Setup measures complete instruction paragraphs and uses native scrolling when needed. The clock retains its full measured width. No custom font loading or unloading occurs. The helper has no action rail and never remaps global OS Quick Launch assignments.
 
+## Pending navigation receipts
+
+Keep the single selected-face subscription only until the native confirmation,
+cancellation or original deadline. A source update that removes or changes the
+prepared role's destination, or a provider error, invalidates the attempt. Never
+dispatch the old target or silently retarget an authenticated confirmation. An
+unchanged destination cannot extend the prepared lease. This only guards updates
+delivered by the phone API; it does not claim that a cached presentation proves
+what is visible live after the face exits.
+
 ## Source ownership
 
 src/c/attempt.* owns the portable bounded attempt; main.c owns SDK lifecycle, passive setup and messaging. src/pkjs/launcher.js and navigation.js validate one phone dispatch; settings-page.js generates both configuration paths.
