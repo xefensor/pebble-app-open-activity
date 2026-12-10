@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "Open Activity",
   "author": "Xef",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "uuid": "d2d0bf48-cf4c-42f6-8b5f-3657fb2de4e9",
   "type": "watchapp",
   "category": "Tools & Utilities",
@@ -16,7 +16,7 @@
   "source_url": "https://github.com/xefensor/pebble-app-open-activity",
   "support_url": "https://github.com/xefensor/pebble-app-open-activity/issues",
   "privacy_url": "https://github.com/xefensor/pebble-app-open-activity/blob/main/PRIVACY.md",
-  "publication_status": "published",
+  "publication_status": "preparation",
   "store_submission_allowed": false,
   "publication_rule_url": "https://developer.repebble.com/guides/appstore-publishing/preparing-a-submission/",
   "publication_rule_checked_on": "2026-11-14",
@@ -46,6 +46,5 @@
   "icon_tintable": true,
   "store_submission_scope": "This local tool never submits or publishes. The false flag grants no upload authority; publication.json records the completed, verified publication of these exact PBW bytes. Frozen release packages retain their original preparation metadata.",
   "publication_guidance_note": "Current guide specifies optional 720x320 banners and exact-size, unframed native screenshots. Watchface store icon uploads are separate from watchapp icon fields.",
-  "website_url": "https://xefensor.github.io/xoce/projects/open-activity/",
-  "publication_record_file": "publication.json"
+  "website_url": "https://xefensor.github.io/xoce/projects/open-activity/"
 }
